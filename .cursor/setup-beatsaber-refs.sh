@@ -24,10 +24,40 @@ fi
 REFS_PARENT="$(dirname "$REFS")"
 STAGING="${REFS_PARENT}/Refs.staging.$$"
 BACKUP="${REFS_PARENT}/Refs.bak.$$"
-cleanup() {
-  rm -rf "$STAGING" "$BACKUP"
+PROMOTED=false
+
+prune_stale_ref_dirs() {
+  local d
+  for d in "${REFS_PARENT}"/Refs.staging.* "${REFS_PARENT}"/Refs.bak.*; do
+    [[ -e "$d" ]] || continue
+    rm -rf "$d"
+  done
 }
-trap cleanup EXIT INT TERM
+
+cleanup_on_exit() {
+  rm -rf "$STAGING"
+  if [[ "$PROMOTED" == true ]]; then
+    rm -rf "$BACKUP"
+    return
+  fi
+  if [[ -d "$BACKUP" ]]; then
+    if ! refs_are_complete "$ROOT" "$MANIFEST"; then
+      rm -rf "$REFS"
+      mv "$BACKUP" "$REFS"
+    else
+      rm -rf "$BACKUP"
+    fi
+  fi
+}
+
+on_signal() {
+  cleanup_on_exit
+  exit 130
+}
+
+prune_stale_ref_dirs
+trap cleanup_on_exit EXIT
+trap on_signal INT TERM
 
 rm -rf "$STAGING"
 mkdir -p "$STAGING"
@@ -86,6 +116,7 @@ if ! mv "$STAGING" "$REFS"; then
   exit 1
 fi
 rm -rf "$BACKUP"
+PROMOTED=true
 trap - EXIT INT TERM
 
 echo "Refs ready under ${REFS} (game ${GAME_VER}, BSML ${BSML_VER}, SiraUtil ${SIRA_VER})"
