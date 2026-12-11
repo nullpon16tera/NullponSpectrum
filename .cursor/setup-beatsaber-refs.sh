@@ -26,12 +26,36 @@ STAGING="${REFS_PARENT}/Refs.staging.$$"
 BACKUP="${REFS_PARENT}/Refs.bak.$$"
 PROMOTED=false
 
+recover_refs_from_backup() {
+  if [[ -d "$REFS" ]]; then
+    return
+  fi
+  local d
+  for d in "${REFS_PARENT}"/Refs.bak.*; do
+    [[ -e "$d" ]] || continue
+    [[ "$d" == "$BACKUP" ]] && continue
+    if refs_tree_has_required_files "$d"; then
+      echo "Recovering refs from ${d}..."
+      mv "$d" "$REFS"
+      return
+    fi
+  done
+}
+
 prune_stale_ref_dirs() {
   local d
-  for d in "${REFS_PARENT}"/Refs.staging.* "${REFS_PARENT}"/Refs.bak.*; do
+  for d in "${REFS_PARENT}"/Refs.staging.*; do
     [[ -e "$d" ]] || continue
+    [[ "$d" == "$STAGING" ]] && continue
     rm -rf "$d"
   done
+  if refs_are_complete "$ROOT" "$MANIFEST"; then
+    for d in "${REFS_PARENT}"/Refs.bak.*; do
+      [[ -e "$d" ]] || continue
+      [[ "$d" == "$BACKUP" ]] && continue
+      rm -rf "$d"
+    done
+  fi
 }
 
 cleanup_on_exit() {
@@ -55,6 +79,11 @@ on_signal() {
   exit 130
 }
 
+recover_refs_from_backup
+if refs_are_complete "$ROOT" "$MANIFEST"; then
+  echo "Refs already up to date under ${REFS}"
+  exit 0
+fi
 prune_stale_ref_dirs
 trap cleanup_on_exit EXIT
 trap on_signal INT TERM
