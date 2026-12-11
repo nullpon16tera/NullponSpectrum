@@ -15,11 +15,6 @@ if [[ -z "$GAME_VER" || "$GAME_VER" == "null" ]]; then
   exit 1
 fi
 
-if refs_are_complete "$ROOT" "$MANIFEST"; then
-  echo "Refs already up to date under ${REFS}"
-  exit 0
-fi
-
 # Stage next to Refs so rename is atomic on the repo filesystem (not /tmp).
 REFS_PARENT="$(dirname "$REFS")"
 STAGING="${REFS_PARENT}/Refs.staging.$$"
@@ -42,20 +37,30 @@ recover_refs_from_backup() {
   done
 }
 
-prune_stale_ref_dirs() {
+prune_stale_staging_dirs() {
+  local keep="${1:-}"
   local d
   for d in "${REFS_PARENT}"/Refs.staging.*; do
     [[ -e "$d" ]] || continue
-    [[ "$d" == "$STAGING" ]] && continue
+    [[ -n "$keep" && "$d" == "$keep" ]] && continue
     rm -rf "$d"
   done
-  if refs_are_complete "$ROOT" "$MANIFEST"; then
-    for d in "${REFS_PARENT}"/Refs.bak.*; do
-      [[ -e "$d" ]] || continue
-      [[ "$d" == "$BACKUP" ]] && continue
-      rm -rf "$d"
-    done
-  fi
+}
+
+prune_orphaned_backups() {
+  local keep="${1:-}"
+  refs_are_complete "$ROOT" "$MANIFEST" || return 0
+  local d
+  for d in "${REFS_PARENT}"/Refs.bak.*; do
+    [[ -e "$d" ]] || continue
+    [[ -n "$keep" && "$d" == "$keep" ]] && continue
+    rm -rf "$d"
+  done
+}
+
+prune_when_refs_complete() {
+  prune_stale_staging_dirs ""
+  prune_orphaned_backups ""
 }
 
 cleanup_on_exit() {
@@ -79,12 +84,19 @@ on_signal() {
   exit 130
 }
 
-recover_refs_from_backup
 if refs_are_complete "$ROOT" "$MANIFEST"; then
+  prune_when_refs_complete
   echo "Refs already up to date under ${REFS}"
   exit 0
 fi
-prune_stale_ref_dirs
+
+recover_refs_from_backup
+if refs_are_complete "$ROOT" "$MANIFEST"; then
+  prune_when_refs_complete
+  echo "Refs already up to date under ${REFS}"
+  exit 0
+fi
+prune_stale_staging_dirs "$STAGING"
 trap cleanup_on_exit EXIT
 trap on_signal INT TERM
 
@@ -147,5 +159,6 @@ fi
 rm -rf "$BACKUP"
 PROMOTED=true
 trap - EXIT INT TERM
+prune_when_refs_complete
 
 echo "Refs ready under ${REFS} (game ${GAME_VER}, BSML ${BSML_VER}, SiraUtil ${SIRA_VER})"
