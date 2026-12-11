@@ -11,6 +11,10 @@ refs_stamp_file() {
   echo "$(refs_root "$root")/.cursor-refs-stamp.json"
 }
 
+refs_stamp_basename() {
+  echo ".cursor-refs-stamp.json"
+}
+
 refs_expected_stamp() {
   local manifest="${1:?}"
   jq -c '{
@@ -20,6 +24,26 @@ refs_expected_stamp() {
   }' "$manifest"
 }
 
+# Paths required for a complete stripped reference tree (stamp is checked separately).
+refs_required_relative_paths() {
+  cat <<'EOF'
+Beat Saber_Data/Managed/UnityEngine.dll
+Beat Saber_Data/Managed/BeatmapCore.dll
+Beat Saber_Data/Managed/Main.dll
+Plugins/BSML.dll
+Plugins/SiraUtil.dll
+EOF
+}
+
+refs_tree_has_required_files() {
+  local refs_dir="${1:?}"
+  local rel
+  while IFS= read -r rel; do
+    [[ -n "$rel" ]] || continue
+    [[ -f "${refs_dir}/${rel}" ]] || return 1
+  done < <(refs_required_relative_paths)
+}
+
 refs_are_complete() {
   local root="${1:?}"
   local manifest="${2:?}"
@@ -27,9 +51,7 @@ refs_are_complete() {
   refs="$(refs_root "$root")"
   stamp="$(refs_stamp_file "$root")"
 
-  [[ -f "${refs}/Beat Saber_Data/Managed/UnityEngine.dll" ]] || return 1
-  [[ -f "${refs}/Plugins/BSML.dll" ]] || return 1
-  [[ -f "${refs}/Plugins/SiraUtil.dll" ]] || return 1
+  refs_tree_has_required_files "$refs" || return 1
   [[ -f "$stamp" ]] || return 1
 
   expected="$(refs_expected_stamp "$manifest")"

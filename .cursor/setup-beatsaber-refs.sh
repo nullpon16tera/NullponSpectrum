@@ -20,12 +20,20 @@ if refs_are_complete "$ROOT" "$MANIFEST"; then
   exit 0
 fi
 
-STAGING="$(mktemp -d)"
-trap 'rm -rf "$STAGING"' EXIT
+# Stage next to Refs so rename is atomic on the repo filesystem (not /tmp).
+REFS_PARENT="$(dirname "$REFS")"
+STAGING="${REFS_PARENT}/Refs.staging.$$"
+BACKUP="${REFS_PARENT}/Refs.bak.$$"
+cleanup() {
+  rm -rf "$STAGING" "$BACKUP"
+}
+trap cleanup EXIT INT TERM
+
+rm -rf "$STAGING"
+mkdir -p "$STAGING"
 
 ARCHIVE_URL="https://github.com/beat-forge/beatsaber-stripped/archive/refs/heads/version/${GAME_VER}.tar.gz"
 echo "Fetching stripped Beat Saber references for ${GAME_VER}..."
-mkdir -p "$STAGING"
 curl -fsSL "$ARCHIVE_URL" -o /tmp/beatsaber-stripped.tar.gz
 tar -xzf /tmp/beatsaber-stripped.tar.gz -C "$STAGING" --strip-components=1
 
@@ -58,10 +66,26 @@ SIRA_VER="$(jq -r '.dependsOn.SiraUtil | ltrimstr("^")' "$MANIFEST")"
 fetch_release_dll "monkeymanboy/BeatSaberMarkupLanguage" "v${BSML_VER}" "BSML"
 fetch_release_dll "Auros/SiraUtil" "v${SIRA_VER}" "SiraUtil"
 
-refs_expected_stamp "$MANIFEST" > "${STAGING}/.cursor-refs-stamp.json"
+refs_tree_has_required_files "$STAGING" || {
+  echo "Staged reference tree is missing required assemblies" >&2
+  exit 1
+}
 
-rm -rf "$REFS"
-mv "$STAGING" "$REFS"
-trap - EXIT
+# Stamp last: only present when the tree is complete and ready to promote.
+refs_expected_stamp "$MANIFEST" > "${STAGING}/$(refs_stamp_basename)"
+
+rm -rf "$BACKUP"
+if [[ -d "$REFS" ]]; then
+  mv "$REFS" "$BACKUP"
+fi
+if ! mv "$STAGING" "$REFS"; then
+  if [[ -d "$BACKUP" ]]; then
+    mv "$BACKUP" "$REFS"
+  fi
+  echo "Failed to promote staged refs into ${REFS}" >&2
+  exit 1
+fi
+rm -rf "$BACKUP"
+trap - EXIT INT TERM
 
 echo "Refs ready under ${REFS} (game ${GAME_VER}, BSML ${BSML_VER}, SiraUtil ${SIRA_VER})"
